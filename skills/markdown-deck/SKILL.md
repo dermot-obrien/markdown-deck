@@ -4,7 +4,7 @@ description: Render tagged sections of a Markdown document into HTML slides and 
 license: CC-BY-4.0 AND Apache-2.0. Content under CC BY 4.0, code under Apache-2.0; see LICENSE and NOTICE.
 compatibility: Node.js 18 or newer, with npm install run once in the skill directory. PDF export uses playwright, an optional dependency that install fetches, and Edge or Chrome where installed (always on Windows).
 metadata:
-  version: "0.6.9"
+  version: "0.7.0"
   homepage: https://github.com/dermot-obrien/markdown-deck
   x-skill-requires: ""
   x-derived-from: "https://github.com/dermot-obrien/ai-assisted-work/tree/ad39fd980d9f1acd6db99a4cf5046aa0998e1c08/skills/markdown-deck"
@@ -23,7 +23,7 @@ The document stays the source of truth. Tags are HTML comments, so the file stil
 | `<!-- deck:cover subtitle="..." date="..." footnote="..." -->` | Anywhere, usually after the H1 | Produces the cover slide |
 | `<!-- deck:slide label="..." -->` | Immediately before a heading | That heading's section becomes one slide, running to the next heading of the same or higher level |
 | `<!-- deck:divider subtitle="..." -->` | Immediately before a heading, or anywhere with `title="..."` | A section divider on the cover's ground, titled by the next heading or by `title`. The heading's body stays in the document only. `eyebrow="..."` adds a small line above the title, such as "Part 2" |
-| `<!-- deck:image src="./slide.png" title="..." -->` | On its own line, anywhere | A whole slide from a finished 16:9 image, such as a slide exported from another deck. The title labels it in the index, comments and address; the image is not overdrawn. Add `header="true"` to put the deck's own header above the image instead |
+| `<!-- deck:image src="./slide.png" title="..." -->` | On its own line, anywhere | A whole slide from a finished 16:9 image, such as a slide exported from another deck. The title labels it in the index, comments and address; the image is not overdrawn. Add `header="true"` to put the deck's own header above the image instead; the image then fills the rest of the slide with narrow margins. With a header, `list="<Section>"` adds a strip along the bottom naming each row of that section's first table, its id and its name (the first sentence of its Description or Name column), flowing left to right, so a risks or controls diagram can be read without its table |
 | `<!-- deck:html src="./slide.html" title="..." -->` | On its own line, anywhere | A whole slide from a self-contained HTML file designed on the 1920x1080 canvas, for a layout Markdown cannot express. It is isolated in a frame, so its styles and scripts cannot reach the deck; the deck still provides the index, navigation, comments and PDF. `header="true"` puts the deck's header above it |
 | `<!-- deck:include src="../other.md" section="Heading" -->` | On its own line, anywhere | A section of another document, rendered live in this deck's theme and headed "From <source>". `deck="<deck_id>"` finds a published deck by id instead of `src`, so moving it does not break the include; `slide="<slide-id>"` takes one of its tagged slides instead of `section`; `title="..."` renames it. A target that cannot be found fails the build |
 | `<!-- deck:skip -->` ... `<!-- /deck:skip -->` | Inside a tagged section, or around whole sections | Kept in the document, dropped from the deck. Around a whole section or appendix it drops every tag inside too: its slides, dividers, images, HTML slides and includes |
@@ -35,7 +35,7 @@ Rules that matter:
 - Tag a heading whose section has content. Tagging one whose body is only guidance comments produces an empty slide; the tool warns and skips it.
 - The slide title is the heading text. Override with `title="..."` on the tag.
 - A slide needing more than about twelve lines of body is too dense. Split the section, or move the overflow into `deck:skip`.
-- A table longer than twelve rows continues on the next slide with its header row repeated, titled "Interfaces (1 of 3)" and so on, rows spread evenly. The first slide keeps the section's id. Text before the table stays with its first rows and text after it follows the last. `table-rows="20"` on the `deck:slide` tag changes the limit for that slide, and `table-rows="0"` turns splitting off; `deck_table_rows` and the `tableRows` binding change it for a deck or a repository.
+- A slide is split only where it would not fit. Its body is estimated against the slide (text, lists, headings, and table rows wrapped to their column widths) and put on the fewest pages that fit at no less than 75% scale (`deck_min_scale`, the `minScale` binding), filled evenly, a long table continuing with its header repeated; the pages are titled "Interfaces (1 of 2)" and so on, and the first keeps the section's id. Text before a table stays with its first rows and text after it follows the last. The document can hint at the page count, and the hint is never exceeded: `pages="2"` on the `deck:slide` tag, or a row limit, `table-rows="12"` (or `deck_table_rows`, the `tableRows` binding, `--table-rows`), which allows as many pages as that many rows a page would make. Fewer are used when the body fits in fewer; a page asked to hold more than fits is shrunk instead. With no hint the ceiling is twelve rows a page, the fixed split of earlier releases, so a deck never gains slides. The minimum scale defaults to 75%. `table-rows="0"` turns splitting off. A sub-heading with its own `deck:slide` is left off its parent's slide, so its table is never shown twice.
 - Use dividers to mark the parts of a long deck, not before every slide. Tag a heading that groups several tagged slides, such as an H2 whose H3s are slides.
 - An image slide should be a PNG at 1920x1080 or larger in 16:9. The build warns when one is not 16:9, which is letterboxed, or is smaller than 1920x1080, which looks soft when presented. A missing image slide is warned about and skipped.
 - Reference links, `[text][label]` with `[label]: url` at the foot of the document, resolve on every slide. A link to another Markdown document goes to its published page when `documentBase` is set (binding, `deck_document_base` or `--document-base`), otherwise to the source file by a path from the deck. A tag inside a fenced code block is ignored.
@@ -79,7 +79,7 @@ Every slide but the first carries its page number, on screen and in the PDF; `--
 
 ### 5. Publish a workspace, when asked
 
-To publish documents as decks on a site, each document sets `deck_publish: true` and a lower-case-hyphenated `deck_id` in its front matter, and optionally `deck_menu`, `deck_menu_label` and `deck_menu_order` to place it in a site menu. Then:
+To publish documents as decks on a site, each document sets `deck_publish: true` and a lower-case-hyphenated `deck_id` in its front matter, and optionally `deck_menu`, `deck_menu_label` and `deck_menu_order` to place it in a site menu. A workspace may name its own key instead, `publishKey` in `[suite.markdown-deck]` (then `deck_id` defaults to the document's slug), and may also publish every document with deck tags whose `status` has reached `publishFromStatus` (in `statusOrder`, default Draft, Review, Final, Retired); the key set to `false` keeps a document out. Then:
 
 ```bash
 node bin/markdown-deck.mjs publish <root> --out <site-static-dir>/decks --list
@@ -88,7 +88,7 @@ node bin/markdown-deck.mjs publish <root> --out <site-static-dir>/decks
 
 If the workspace binds a `registry` in `[suite.markdown-deck]`, publish also records every deck URL and fails when one that was published disappears. Tell the user to commit the registry file when it reports new decks, and to mark a deck `retired` or `redirected` there rather than deleting its entry. In CI it only checks.
 
-Run `--list` first and read it. A problem it reports, such as a missing `deck_id`, fails the build; fix the document rather than removing `deck_publish`. For a Docusaurus menu, `src/catalog.cjs` exports `findPublishedDecks` and `menuItems`; the README shows the wiring.
+Run `--list` first and read it. A problem it reports, such as a missing `deck_id`, fails the build; fix the document rather than removing its publish key. For a Docusaurus menu, `src/catalog.cjs` exports `findPublishedDecks` and `menuItems`; the README shows the wiring.
 
 ## Reporting back
 

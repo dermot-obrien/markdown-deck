@@ -21,7 +21,7 @@ export const SKIP_RE = /<!--\s*deck:skip\s*-->[\s\S]*?<!--\s*\/deck:skip\s*-->/g
 export const NOTE_RE = /<!--\s*deck:note\s*-->([\s\S]*?)<!--\s*\/deck:note\s*-->/g;
 export const COMMENT_RE = /<!--[\s\S]*?-->/g;
 const HEADING_RE = /^(#{1,6})\s+(.*)$/gm;
-const FENCE_RE = /^(```|~~~)/;
+export const FENCE_RE = /^(```|~~~)/;
 
 /** Parse `label="x" order="2"` style attributes off a tag body. */
 export function attrs(s) {
@@ -118,7 +118,7 @@ export function collectSlides(md, { onWarn = () => {} } = {}) {
     const title = a.title || a.label || a.src.split('/').pop().replace(/\.[^.]+$/, '');
     slides.push({
       kind: 'image', at: tag.index, title, label: a.label || title, src: a.src,
-      header: a.header === 'true',
+      header: a.header === 'true', list: a.list || '',
     });
   }
   for (const tag of md.matchAll(HTML_RE)) {
@@ -163,6 +163,10 @@ export function collectSlides(md, { onWarn = () => {} } = {}) {
       ...('eyebrow' in a ? { eyebrow: a.eyebrow } : {}),
     });
   }
+  // A sub-heading with its own slide or divider is not also part of its parent's slide, so a
+  // section's table is never shown twice.
+  const owned = [...md.matchAll(SLIDE_RE), ...md.matchAll(DIVIDER_RE)]
+    .filter((t) => !inSkip(t.index)).map((t) => t.index).sort((x, y) => x - y);
   for (const tag of md.matchAll(SLIDE_RE)) {
     if (inSkip(tag.index)) continue;
     const a = attrs(tag[1]);
@@ -172,45 +176,32 @@ export function collectSlides(md, { onWarn = () => {} } = {}) {
       continue;
     }
     const next = hs.find((x) => x.start > h.start && x.level <= h.level);
+    const stop = next ? next.start : md.length;
+    // Leave out each sub-section inside this one that has a slide of its own: from its tag to
+    // the end of its section. Everything else in the section stays, in order.
+    let body = '';
+    let from = h.end;
+    for (const t of owned.filter((i) => i > h.end && i < stop)) {
+      if (t < from) continue;
+      const sub = hs.find((x) => x.start >= t);
+      if (!sub || sub.start >= stop) continue;
+      const after = hs.find((x) => x.start > sub.start && x.level <= sub.level);
+      body += md.slice(from, t);
+      from = Math.min(after ? after.start : stop, stop);
+    }
+    body += md.slice(from, stop);
     slides.push({
       kind: 'content',
       at: tag.index,
       title: a.title || h.title,
       ...('eyebrow' in a ? { eyebrow: a.eyebrow } : {}),
       ...('table-rows' in a ? { tableRows: Number(a['table-rows']) } : {}),
+      ...('pages' in a ? { pages: Number(a.pages) } : {}),
       label: a.label || h.title,
-      body: md.slice(h.end, next ? next.start : md.length),
+      body,
     });
   }
   return slides.sort((x, y) => x.at - y.at).map(({ at, ...s }) => s);
-}
-
-/**
- * Local images the deck leaves out: every Markdown image that lies outside each deck:slide
- * section, outside deck:skip and outside fenced code. The usual case is a diagram placed under
- * the cover, between the cover tag and the first slide, where no slide picks it up.
- * @returns {string[]} the image hrefs, in document order
- */
-export function imagesOutsideSlides(md) {
-  const inFence = fencedTest(md);
-  const skipped = [...md.matchAll(SKIP_RE)].map((m) => [m.index, m.index + m[0].length]);
-  const within = (ranges, at) => ranges.some(([a, b]) => at >= a && at < b);
-  const hs = headings(md);
-  const sections = [];
-  for (const tag of md.matchAll(SLIDE_RE)) {
-    if (inFence(tag.index) || within(skipped, tag.index)) continue;
-    const h = hs.find((x) => x.start >= tag.index);
-    if (!h) continue;
-    const next = hs.find((x) => x.start > h.start && x.level <= h.level);
-    sections.push([h.end, next ? next.start : md.length]);
-  }
-  const out = [];
-  for (const m of md.matchAll(/!\[[^\]]*\]\(([^)\s]+)[^)]*\)/g)) {
-    if (inFence(m.index) || within(skipped, m.index) || within(sections, m.index)) continue;
-    if (/^(https?:|data:|#)/.test(m[1])) continue;
-    out.push(m[1]);
-  }
-  return out;
 }
 
 /**
@@ -225,6 +216,36 @@ export function findSection(md, heading) {
   if (!h) return null;
   const next = hs.find((x) => x.start > h.start && x.level <= h.level);
   return { title: h.title, body: md.slice(h.end, next ? next.start : md.length) };
+}
+
+const plain = (s) => String(s)
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[`*_]/g, '').replace(/<[^>]+>/g, '').trim();
+
+/**
+ * The items of a section's first table, for the strip under a diagram slide (deck:image
+ * `list`): each row's id, its first cell, and its name, the first sentence of its
+ * Description (or Name) column, else its second column. Rows with no id are left out.
+ * Returns [] when the section or a table is missing.
+ */
+export function listItems(md, heading) {
+  const sec = findSection(md, heading);
+  if (!sec) return [];
+  const lines = sec.body.split(/\r?\n/);
+  const at = lines.findIndex((l) => /^\s*\|/.test(l));
+  if (at < 0) return [];
+  const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim());
+  const rows = [];
+  for (let i = at; i < lines.length && /^\s*\|/.test(lines[i]); i += 1) rows.push(cells(lines[i]));
+  const [head, , ...body] = rows;
+  if (!head || !body.length) return [];
+  let col = head.findIndex((h) => /^(description|name)$/i.test(plain(h)));
+  if (col < 1) col = 1;
+  return body.map((r) => {
+    const id = plain(r[0] || '');
+    const text = plain(r[col] || '');
+    const name = text.split(/(?<=[.!?])\s+(?=[A-Z0-9`(])/)[0].replace(/[.;:]$/, '');
+    return { id, name };
+  }).filter((x) => x.id);
 }
 
 /**
@@ -246,7 +267,7 @@ export function linkDefinitions(md) {
 }
 
 // A GFM table's delimiter row: `|---|:--:|`, with or without the outer pipes.
-const TABLE_DELIM_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+export const TABLE_DELIM_RE = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
 
 /**
  * Split a slide body into pages so that no table carries more than `limit` rows on one

@@ -4,6 +4,18 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are semantic, with the contract defined as: MAJOR for a changed skill `name`, a removed script, a changed CLI interface or a changed output shape; MINOR for new capabilities, themes or tags; PATCH for wording, fixes and documentation.
 
+## [0.7.0] - 2026-12-12
+
+A minor release. A requirement such as `^0.6.0` does not include 0.7.0.
+
+### Added
+
+- Slides split only when they would not fit. `src/layout.mjs` estimates the body against the slide at no less than 75% scale (`deck_min_scale`, binding `minScale`). `pages` and `table-rows` are hints that are never exceeded, and `tableRows` defaults to `auto`.
+- A sub-heading with its own `deck:slide` is left off its parent slide, so a table is not shown twice.
+- `deck:image` with `header="true"` and `list="<Section>"` adds a strip naming each row of that section's first table.
+- Bindings `publishKey`, `publishFromStatus` and `statusOrder`: a workspace's own publish key, and publishing by lifecycle status.
+- PDF export gives each slide an `id` taken from `data-slide`, so a `#slide-id` link works inside the PDF.
+
 ## [0.6.9] - 2026-10-17
 
 A patch release: a warning for an image the deck was leaving out silently. `^0.6.0` still matches.

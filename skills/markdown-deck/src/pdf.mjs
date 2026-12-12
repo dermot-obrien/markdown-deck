@@ -101,6 +101,14 @@ export async function exportPdf(deckHtmlPath, outPdf, { onLog = console.log } = 
       })));
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     });
+    // A #slide-id link prints as an in-document PDF link only when its target has that id,
+    // and a slide carries its address in data-slide, so give each slide the matching id.
+    await page.evaluate(() => {
+      for (const s of document.querySelectorAll('.slide[data-slide]')) {
+        const id = s.getAttribute('data-slide');
+        if (!s.id && !document.getElementById(id)) s.id = id;
+      }
+    });
     fs.mkdirSync(path.dirname(path.resolve(outPdf)), { recursive: true });
     await page.pdf({
       path: path.resolve(outPdf),

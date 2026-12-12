@@ -62,12 +62,21 @@ function coverSlide({ id, title, subtitle, date, footnote, logo }) {
  * title is for the index, comments and address; the image carries its own heading, so it
  * is not drawn unless `header` asks for the deck's own header above the image.
  */
-function imageSlide({ id, eyebrow, title, src, header, caption }) {
+function imageSlide({ id, eyebrow, title, src, header, caption, items }) {
   if (header) {
-    return contentSlide({
-      id, eyebrow, title, notes: [],
-      bodyHtml: `<p><img src="${esc(src)}" alt="${esc(title)}"></p>`,
-    });
+    // Under the deck's header, the diagram takes all the body that is left: no fitted
+    // content box, narrow margins. A `list` adds a strip of ids and names along the
+    // bottom, flowing left to right, so the diagram's badges can be read without a table.
+    const list = items && items.length
+      ? `<ul class="diagram-list">${items.map((x) => `<li><b>${esc(x.id)}</b> ${esc(x.name)}</li>`).join('')}</ul>`
+      : '';
+    return `<section class="slide diagram-slide" data-slide="${esc(id)}" aria-label="${esc(title)}">
+  <header class="slide-header">
+    ${eyebrow ? `<div class="eyebrow">${esc(eyebrow)}</div>` : ''}
+    <h1>${esc(title)}</h1>
+  </header>
+  <div class="diagram-body"><img class="diagram-image" src="${esc(src)}" alt="${esc(title)}">${list}</div>
+</section>`;
   }
   // The whole canvas is the image. A caption, such as where an included slide came from,
   // is a small tag in the corner rather than a header that would take space from it.
@@ -790,7 +799,7 @@ export function renderDeck(deck) {
   }
   for (const s of deck.slides) {
     body.push(s.kind === 'image'
-      ? imageSlide({ id: s.file, eyebrow: deck.eyebrow, title: s.title, src: s.src, header: s.header, caption: s.caption })
+      ? imageSlide({ id: s.file, eyebrow: deck.eyebrow, title: s.title, src: s.src, header: s.header, caption: s.caption, items: s.items })
       : s.kind === 'html'
         ? htmlSlide({ id: s.file, eyebrow: s.eyebrow ?? deck.eyebrow, title: s.title, html: s.html, header: s.header })
         : s.kind === 'divider'

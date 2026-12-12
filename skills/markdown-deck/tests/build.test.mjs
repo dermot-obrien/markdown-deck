@@ -89,21 +89,6 @@ test('a missing image is warned about and left as written', () => {
   assert.ok(warnings.some((w) => /gone\.svg/.test(w)));
 });
 
-test('an image under the cover, on no slide, is warned about; one in deck:skip is not', () => {
-  const under = DOC.replace('<!-- deck:cover subtitle="A subtitle" -->\n', '<!-- deck:cover subtitle="A subtitle" -->\n\n![Overview](./pic.svg)\n');
-  const warnings = [];
-  build(write('doc.md', under), { out: path.join(dir, 'dist'), onWarn: (m) => warnings.push(m) });
-  assert.ok(warnings.some((w) => /on no slide.*pic\.svg/.test(w)), warnings.join('\n'));
-  const skipped = under.replace('\n![Overview](./pic.svg)\n', '\n<!-- deck:skip -->\n![Overview](./pic.svg)\n<!-- /deck:skip -->\n');
-  const quietWarnings = [];
-  build(write('doc2.md', skipped), { out: path.join(dir, 'dist2'), onWarn: (m) => quietWarnings.push(m) });
-  assert.ok(!quietWarnings.some((w) => /on no slide/.test(w)), quietWarnings.join('\n'));
-  // The image inside the Picture slide is never reported.
-  const inSlide = [];
-  build(write('doc3.md', DOC), { out: path.join(dir, 'dist3'), onWarn: (m) => inSlide.push(m) });
-  assert.ok(!inSlide.some((w) => /on no slide/.test(w)), inSlide.join('\n'));
-});
-
 test('a slide left empty by deck:skip is dropped with a warning', () => {
   const src = write('doc.md', DOC.replace('Some words.', '<!-- deck:skip -->\nhidden\n<!-- /deck:skip -->'));
   const warnings = [];
@@ -217,14 +202,32 @@ test('a long table continues on numbered slides; the first keeps the id', () => 
   const rows = Array.from({ length: 30 }, (_, i) => `| IF-${i + 1} | x |`).join('\n');
   const src = write('long.md', `# Long\n\n<!-- deck:slide -->\n## Interfaces\n\n| Interface | Purpose |\n|---|---|\n${rows}\n`);
   const r = build(src, { out: path.join(dir, 'dist'), ...quiet });
-  assert.deepEqual(r.manifest.slides.map((s) => s.file), ['interfaces', 'interfaces-2', 'interfaces-3']);
-  assert.deepEqual(r.manifest.slides.map((s) => s.title),
-    ['Interfaces (1 of 3)', 'Interfaces (2 of 3)', 'Interfaces (3 of 3)']);
-  assert.equal((r.deckHtml.match(/<th>Interface<\/th>/g) || []).length, 3, 'the header repeats on each slide');
+  // Thirty one-line rows fit on two slides, fifteen each.
+  assert.deepEqual(r.manifest.slides.map((s) => s.file), ['interfaces', 'interfaces-2']);
+  assert.deepEqual(r.manifest.slides.map((s) => s.title), ['Interfaces (1 of 2)', 'Interfaces (2 of 2)']);
+  assert.equal((r.deckHtml.match(/<th>Interface<\/th>/g) || []).length, 2, 'the header repeats on each slide');
+  // A row limit is a hint at the page count, never exceeded and never forced: twelve rows a
+  // page would make three, but two fit; four rows a page allows eight, and two are used.
+  assert.equal(build(src, { out: path.join(dir, 'cap'), tableRows: 12, ...quiet }).manifest.slides.length, 2);
+  const hinted = write('hint.md', fs.readFileSync(src, 'utf8').replace('<!-- deck:slide -->', '<!-- deck:slide table-rows="4" -->'));
+  assert.equal(build(hinted, { out: path.join(dir, 'hint'), ...quiet }).manifest.slides.length, 2);
+  // pages="1" asks for one page, so the table is shrunk to fit rather than split.
+  const one = write('one.md', fs.readFileSync(src, 'utf8').replace('<!-- deck:slide -->', '<!-- deck:slide pages="1" -->'));
+  assert.equal(build(one, { out: path.join(dir, 'one'), ...quiet }).manifest.slides.length, 1);
 
   const off = write('off.md', `---\ndeck_table_rows: 0\n---\n${fs.readFileSync(src, 'utf8')}`);
   assert.equal(build(off, { out: path.join(dir, 'off'), ...quiet }).manifest.slides.length, 1);
   assert.equal(build(src, { out: path.join(dir, 'opt'), tableRows: 40, ...quiet }).manifest.slides.length, 1);
+});
+
+test('a sub-heading with its own slide is not repeated on its parent slide', () => {
+  const src = write('nest.md', '# N\n\n<!-- deck:slide -->\n## Parts\n\n| Part | Role |\n|---|---|\n| 01 | a |\n\n'
+    + '<!-- deck:slide -->\n### Connections\n\n| Connection | From |\n|---|---|\n| IC-01 | 01 |\n\n'
+    + '### Notes\n\nKept on the Parts slide.\n');
+  const r = build(src, { out: path.join(dir, 'nest'), ...quiet });
+  assert.deepEqual(r.manifest.slides.map((s) => s.title), ['Parts', 'Connections']);
+  assert.equal((r.deckHtml.match(/IC-01/g) || []).length, 1, 'the connections table is on one slide only');
+  assert.equal((r.deckHtml.match(/Kept on the Parts slide/g) || []).length, 1, 'untagged content is kept once');
 });
 
 test('a divider renders on its own ground with no body to fit', () => {

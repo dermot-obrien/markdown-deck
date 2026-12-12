@@ -12,10 +12,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import matter from 'gray-matter';
 import { createRequire } from 'node:module';
-import {
-  collectSlides, collectCover, slideBody, rewriteImages, imagesOutsideSlides, linkDefinitions, findSection, slug,
-  rewriteResources, rewriteLinks, remoteResources, paginateTables,
+import { listItems,
+  collectSlides, collectCover, slideBody, rewriteImages, linkDefinitions, findSection, slug,
+  rewriteResources, rewriteLinks, remoteResources,
 } from './parse.mjs';
+import { paginateToFit, pagesForRows, DEFAULT_MIN_SCALE } from './layout.mjs';
 import { makeMarked, renderSlideBody, renderDeck, renderPartial } from './render.mjs';
 import { repoDefaults, workspaceRoot } from './bindings.mjs';
 import { checkRender, staleMessage, refreshRender } from './freshness.mjs';
@@ -75,7 +76,9 @@ export function listThemes() {
 }
 
 /** Rows a table may carry on one slide before it continues on the next. */
-export const DEFAULT_TABLE_ROWS = 12;
+// 'auto': split a body only where it would not fit (layout.mjs); a number also caps the rows.
+export const DEFAULT_TABLE_ROWS = 'auto';
+export const LEGACY_TABLE_ROWS = 12;
 
 /** The tokens a palette may set. Anything else is rejected rather than silently ignored. */
 export const PALETTE_TOKENS = Object.freeze([
@@ -267,7 +270,13 @@ function includer(srcPath, rootOpt) {
   let catalogCache = null;
   const root = rootOpt || workspaceRoot(path.dirname(srcPath));
   const byDeckId = (id) => {
-    if (!catalogCache) catalogCache = findPublishedDecks(root).decks;
+    if (!catalogCache) {
+      // The same documents publishAll publishes: the workspace's [suite.markdown-deck] selection.
+      const bound = repoDefaults(root).values || {};
+      catalogCache = findPublishedDecks(root, {
+        publishKey: bound.publishKey, publishFromStatus: bound.publishFromStatus, statusOrder: bound.statusOrder,
+      }).decks;
+    }
     const d = catalogCache.find((x) => x.id === id);
     if (!d) {
       throw new Error(`deck:include deck="${id}": no published deck has that id under ${root}. `
@@ -372,12 +381,6 @@ export function build(input, opts = {}) {
   const found = collectSlides(content, { onWarn });
   if (!cover && found.length === 0) {
     throw new Error(`${input} carries no deck: tags. Add <!-- deck:cover -->, <!-- deck:slide -->, <!-- deck:image --> or <!-- deck:html -->.`);
-  }
-  // An image the deck leaves out, most often a diagram placed under the cover: the cover shows
-  // its title, subtitle and footnote only, and a slide starts at its heading.
-  for (const href of imagesOutsideSlides(content)) {
-    onWarn(`image on no slide, left out of the deck: ${href}. It sits outside every deck:slide section `
-      + '(under the cover, or after the last slide). Move it under a slide\'s heading, or wrap it in deck:skip to keep it for the document only');
   }
 
   const outDir = path.resolve(opts.out || path.join(srcDir, 'dist'));
@@ -507,14 +510,26 @@ export function build(input, opts = {}) {
     return file;
   };
   const slides = [];
-  // A table longer than this many rows continues on the next slide, header repeated,
-  // rather than shrinking every row to fit. A slide's table-rows attribute overrides it,
-  // and 0 turns splitting off.
-  const tableRows = Number(pick(opts.tableRows, 'deck_table_rows', 'tableRows', DEFAULT_TABLE_ROWS));
-  // One content slide, or several when a long table is split across pages. The first
+  // A slide's body is split only where it would not fit: into the fewest pages that fit at
+  // no less than minScale, filled evenly, a long table continuing with its header repeated
+  // (layout.mjs). The document may hint at the page count: pages="N" on the deck:slide tag,
+  // or a row limit (table-rows, deck_table_rows, the tableRows binding), which allows as many
+  // pages as that many rows a page would make. A hint is never exceeded, and fewer pages are
+  // used when the body fits in fewer, and with no hint never more than twelve rows a page
+  // would make. table-rows="0" turns splitting off.
+  const rowsSetting = pick(opts.tableRows, 'deck_table_rows', 'tableRows', DEFAULT_TABLE_ROWS);
+  const tableRows = rowsSetting === 'auto' || rowsSetting === '' ? 'auto' : Number(rowsSetting);
+  const minScale = Number(pick(opts.minScale, 'deck_min_scale', 'minScale', DEFAULT_MIN_SCALE));
+  // One content slide, or several when a long body is split across pages. The first
   // page keeps the slide's id, so links to it still land; the rest are numbered on.
-  const pushContent = ({ label, title, limit, body, notes, finish, ...rest }) => {
-    const pages = paginateTables(body, limit ?? tableRows);
+  const pushContent = ({ label, title, limit, pageHint, body, notes, finish, ...rest }) => {
+    const rows = limit ?? tableRows;
+    // With no hint, the page count is never more than the fixed split of earlier releases,
+    // LEGACY_TABLE_ROWS rows a page, gave: fitting only ever takes pages away.
+    const fromRows = pagesForRows(body, typeof rows === 'number' && rows > 0 ? rows : LEGACY_TABLE_ROWS);
+    const maxPages = pageHint > 0 ? pageHint : fromRows;
+    const pages = rows === 0 ? [body]
+      : paginateToFit(body, { minScale, eyebrow: rest.eyebrow !== '', maxPages });
     pages.forEach((page, k) => {
       const of = pages.length > 1 ? ` (${k + 1} of ${pages.length})` : '';
       slides.push({
@@ -605,7 +620,12 @@ export function build(input, opts = {}) {
         continue;
       }
       checkImage(path.resolve(srcDir, decodeURIComponent(s.src)), s.label, onWarn);
-      slides.push({ kind: 'image', file: uniqueId(s.label), label: s.label, title: s.title, src, header: s.header, notes: [] });
+      const items = s.list ? listItems(content, s.list) : [];
+      if (s.list && !items.length) onWarn(`image slide "${s.label}": list="${s.list}" found no table rows in that section`);
+      slides.push({
+        kind: 'image', file: uniqueId(s.label), label: s.label, title: s.title, src, header: s.header,
+        ...(items.length ? { items } : {}), notes: [],
+      });
       continue;
     }
     const { body: stripped, notes } = slideBody(s.body);
@@ -617,6 +637,7 @@ export function build(input, opts = {}) {
       label: s.label,
       title: s.title,
       limit: s.tableRows,
+      pageHint: s.pages,
       ...(s.eyebrow !== undefined ? { eyebrow: s.eyebrow } : {}),
       notes,
       body: rewriteLinks(
