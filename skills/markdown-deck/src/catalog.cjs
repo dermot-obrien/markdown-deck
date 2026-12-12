@@ -4,9 +4,14 @@
  *
  * A document opts in and places itself. Nothing is registered anywhere else:
  *
- *   deck_publish: true            publish it
- *   deck_id: fy30-plan            permanent URL /decks/<id>/. Required, so renaming or
- *                                 moving the document never breaks a link
+ *   deck_publish: true            publish it. A workspace may name its own key instead
+ *                                 (publishKey), and may also publish every document whose
+ *                                 status has reached a lifecycle state (publishFromStatus);
+ *                                 the key set to false always keeps a document out
+ *   deck_id: fy30-plan            permanent URL /decks/<id>/, so renaming or moving the
+ *                                 document never breaks a link. Defaults to the document's
+ *                                 slug (its folder for an index.md) when publishKey is not
+ *                                 deck_publish
  *   deck_menu: "Planning / FY30"  where it sits in a site menu; omitted = top level
  *   deck_menu_label: "..."        optional; defaults to the title
  *   deck_menu_order: 10           optional; lower first within its group
@@ -24,6 +29,32 @@ const matter = require('gray-matter');
 // .git, .agents, .claude and editor state in any workspace.
 const DEFAULT_SKIP = ['node_modules', 'build', 'dist', '.docusaurus'];
 const ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const STATUS_ORDER = ['draft', 'review', 'final', 'retired'];
+
+/**
+ * Whether a document is published, and why: 'key' when its publish key is true, 'status'
+ * when its status has reached publishFromStatus, or false. The key set to false always wins.
+ * @param {object} data  front matter
+ * @param {{publishKey?: string|string[], publishFromStatus?: string, statusOrder?: string[]}} [sel]
+ */
+function publishes(data, sel = {}) {
+  for (const k of [].concat(sel.publishKey || 'deck_publish')) {
+    if (data[k] === true) return 'key';
+    if (data[k] === false) return false;
+  }
+  if (!sel.publishFromStatus) return false;
+  const order = (sel.statusOrder || STATUS_ORDER).map((x) => String(x).toLowerCase());
+  const from = order.indexOf(String(sel.publishFromStatus).toLowerCase());
+  const at = order.indexOf(String(data.status || '').toLowerCase());
+  return from >= 0 && at >= from ? 'status' : false;
+}
+
+/** A document's slug: its folder's name for an index or README, else its file's, lower-cased. */
+function slugOf(rel) {
+  const base = path.posix.basename(rel).replace(/\.mdx?$/i, '');
+  const stem = /^(index|readme)$/i.test(base) ? path.posix.basename(path.posix.dirname(rel)) : base;
+  return stem.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
 
 function walk(dir, root, skipNames, skipPaths, out) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -45,10 +76,15 @@ function walk(dir, root, skipNames, skipPaths, out) {
  * misconfigured deck fails its build.
  *
  * @param {string} root
- * @param {{skip?: string[], reserved?: string[]}} [opts]
- *   skip      extra folders to leave out, as names (`drafts`) or root-relative paths
- *             (`site/static`)
- *   reserved  ids already taken by something else that owns /decks/<id>/
+ * @param {{skip?: string[], reserved?: string[], publishKey?: string|string[],
+ *          publishFromStatus?: string, statusOrder?: string[]}} [opts]
+ *   skip               extra folders to leave out, as names (`drafts`) or root-relative paths
+ *                      (`site/static`)
+ *   reserved           ids already taken by something else that owns /decks/<id>/
+ *   publishKey         the front matter key that publishes a document; default deck_publish
+ *   publishFromStatus  also publish a document whose status has reached this state, in
+ *                      statusOrder (default Draft, Review, Final, Retired); a document so
+ *                      chosen that has no deck tags is left out without a problem
  * @returns {{decks: object[], problems: string[]}}
  */
 function findPublishedDecks(root, opts = {}) {
@@ -59,9 +95,12 @@ function findPublishedDecks(root, opts = {}) {
   const decks = [];
   const problems = [];
   const seen = new Map();
+  const keys = [].concat(opts.publishKey || 'deck_publish');
+  const legacy = keys.length === 1 && keys[0] === 'deck_publish';
   for (const file of walk(root, root, skipNames, skipPaths, [])) {
     const raw = fs.readFileSync(file, 'utf8');
-    if (!raw.includes('deck_publish')) continue;          // cheap filter before parsing
+    // A cheap filter before parsing, when only the key can publish a document.
+    if (!opts.publishFromStatus && !keys.some((k) => raw.includes(k))) continue;
     const rel = path.relative(root, file).split(path.sep).join('/');
     let data;
     try {
@@ -70,10 +109,13 @@ function findPublishedDecks(root, opts = {}) {
       problems.push(`${rel}: front matter does not parse: ${e.message}`);
       continue;
     }
-    if (data.deck_publish !== true) continue;
-    const id = String(data.deck_id || '');
+    const why = publishes(data, opts);
+    if (!why) continue;
+    if (why === 'status' && !raw.includes('<!-- deck:')) continue;
+    const key = keys.find((k) => k in data) || keys[0];
+    const id = String(data.deck_id || (legacy ? '' : slugOf(rel)));
     if (!ID_RE.test(id)) {
-      problems.push(`${rel}: deck_publish is set but deck_id "${id}" is missing or not lower-case-hyphenated`);
+      problems.push(`${rel}: ${key} is set but deck_id "${id}" is missing or not lower-case-hyphenated`);
       continue;
     }
     if (seen.has(id)) {
@@ -85,7 +127,7 @@ function findPublishedDecks(root, opts = {}) {
       continue;
     }
     if (!raw.includes('<!-- deck:')) {
-      problems.push(`${rel}: deck_publish is set but the document has no deck: tags`);
+      problems.push(`${rel}: ${key} is set but the document has no deck: tags`);
       continue;
     }
     seen.set(id, rel);
@@ -145,4 +187,4 @@ function menuItems(decks, opts = {}) {
   return items;
 }
 
-module.exports = { findPublishedDecks, menuItems, ID_RE };
+module.exports = { findPublishedDecks, menuItems, publishes, slugOf, ID_RE, STATUS_ORDER };

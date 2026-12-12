@@ -145,6 +145,11 @@ test('a skip block inside a slide still leaves the slide in place', () => {
   assert.equal(slideBody(s.body).body, 'shown');
 });
 
+test('deck:slide pages is read as a number', () => {
+  const [s] = collectSlides('<!-- deck:slide pages="2" -->\n## T\n\nx\n');
+  assert.equal(s.pages, 2);
+});
+
 test('deck:slide table-rows is read as a number', () => {
   const [s] = collectSlides('<!-- deck:slide table-rows="20" -->\n## T\n\nx\n');
   assert.equal(s.tableRows, 20);

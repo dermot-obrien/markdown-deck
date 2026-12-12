@@ -15,6 +15,7 @@
 #   feedbackSubject    deck_feedback_subject
 #   pdf                deck_pdf
 #   tableRows          deck_table_rows
+#   minScale           deck_min_scale
 #   documentBase       deck_document_base
 #
 # Checked by:  python <skills>/model/bin/model.py doctor --skill markdown-deck
@@ -56,10 +57,40 @@ is given. Needs playwright. Does not apply to `publish`, which exports PDFs only
 [inputs.options.tableRows]
 type = "str"
 required = false
-default = "12"
-description = """Rows a table may carry on one slide before it continues on the next slide with
-its header repeated. 0 never splits, leaving a long table to shrink to fit. A slide overrides
-it with table-rows="..." on its deck:slide tag."""
+default = "auto"
+description = """A hint at how many pages a long table may take, as rows a page: a slide is put on
+no more pages than that many rows a page would make, and on fewer when it fits in fewer. auto
+(the default) leaves the page count to the fit, never more than twelve rows a page would make.
+0 never splits, leaving a long table to shrink to fit. A slide overrides it with
+table-rows="..." or pages="..." on its deck:slide tag."""
+
+[inputs.options.publishKey]
+type = "str"
+required = false
+default = "deck_publish"
+description = """The front matter key that publishes a document's deck with publish: true. A workspace
+that controls everything its site build generates with one key names it here. Set to false in
+a document, it keeps the document out whatever its status."""
+
+[inputs.options.publishFromStatus]
+type = "str"
+required = false
+description = """Also publish every document with deck tags whose status has reached this lifecycle
+state, in statusOrder: Review publishes Review, Final and Retired documents. Unset, only the
+publish key publishes."""
+
+[inputs.options.statusOrder]
+type = "list"
+required = false
+description = """The lifecycle states in order, for publishFromStatus. Default Draft, Review, Final,
+Retired."""
+
+[inputs.options.minScale]
+type = "str"
+required = false
+default = "0.75"
+description = """The smallest scale a slide is fitted to before its body is split onto another page:
+0.75 keeps text at three quarters of its size or more. Front matter deck_min_scale."""
 
 [inputs.options.documentBase]
 type = "str"

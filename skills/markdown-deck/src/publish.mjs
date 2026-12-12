@@ -52,7 +52,13 @@ export async function publishAll(root, opts) {
   // Never search the output: a previous run's decks are not sources.
   const rel = path.relative(path.resolve(root), out).split(path.sep).join('/');
   const skip = [...(opts.skip || []), ...(rel && !rel.startsWith('..') ? [rel] : [])];
-  const { decks, problems } = findPublishedDecks(root, { skip, reserved: opts.reserved });
+  // Which documents publish: the options, else the workspace's [suite.markdown-deck] binding.
+  const bound = repoDefaults(root).values || {};
+  const pick = (k) => opts[k] ?? bound[k];
+  const { decks, problems } = findPublishedDecks(root, {
+    skip, reserved: opts.reserved,
+    publishKey: pick('publishKey'), publishFromStatus: pick('publishFromStatus'), statusOrder: pick('statusOrder'),
+  });
   const warnings = [];
   const current = [];
   const graph = [];
