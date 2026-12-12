@@ -4,6 +4,14 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are semantic, with the contract defined as: MAJOR for a changed skill `name`, a removed script, a changed CLI interface or a changed output shape; MINOR for new capabilities, themes or tags; PATCH for wording, fixes and documentation.
 
+## [0.7.1] - 2026-12-12
+
+A patch release: the 0.6.9 warning is back. `^0.7.0` still matches.
+
+### Fixed
+
+- 0.7.0 was built from a 0.6.8 working copy and dropped the 0.6.9 warning for an image outside every slide, so a diagram placed under the cover was again left out of the deck and the PDF without a word. The build warns again, naming the image; an image inside `deck:skip` or fenced code is still not reported.
+
 ## [0.7.0] - 2026-12-12
 
 A minor release. A requirement such as `^0.6.0` does not include 0.7.0.
