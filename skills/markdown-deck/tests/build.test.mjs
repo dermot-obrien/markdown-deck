@@ -245,6 +245,17 @@ test('a sub-heading with its own slide is not repeated on its parent slide', () 
   assert.equal((r.deckHtml.match(/Kept on the Parts slide/g) || []).length, 1, 'untagged content is kept once');
 });
 
+test('two sibling sub-headings with their own slides are both left off the parent slide', () => {
+  const src = write('siblings.md', '# S\n\n<!-- deck:slide -->\n## Conditions\n\n### Gates\n\nKept on the Conditions slide.\n\n'
+    + '<!-- deck:slide -->\n### Challenge\n\n- Only on the Challenge slide.\n\n'
+    + '<!-- deck:slide -->\n### Sign-off\n\n| Role | Status |\n|---|---|\n| Forum | Tabled |\n');
+  const r = build(src, { out: path.join(dir, 'siblings'), ...quiet });
+  assert.deepEqual(r.manifest.slides.map((s) => s.title), ['Conditions', 'Challenge', 'Sign-off']);
+  assert.equal((r.deckHtml.match(/Only on the Challenge slide/g) || []).length, 1, 'the first sibling is on one slide only');
+  assert.equal((r.deckHtml.match(/Tabled/g) || []).length, 1, 'the second sibling is on one slide only');
+  assert.equal((r.deckHtml.match(/Kept on the Conditions slide/g) || []).length, 1, 'untagged content is kept once');
+});
+
 test('a divider renders on its own ground with no body to fit', () => {
   const src = write('div.md', '# D\n\n<!-- deck:divider subtitle="What follows" -->\n## Part one\n\nDoc only.\n');
   const r = build(src, { out: path.join(dir, 'dist'), ...quiet });
