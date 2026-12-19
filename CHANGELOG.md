@@ -4,6 +4,14 @@
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are semantic, with the contract defined as: MAJOR for a changed skill `name`, a removed script, a changed CLI interface or a changed output shape; MINOR for new capabilities, themes or tags; PATCH for wording, fixes and documentation.
 
+## [0.7.2] - 2026-12-19
+
+A patch release. `^0.7.0` still matches.
+
+### Fixed
+
+- A parent slide left off only the first of two sibling sub-headings that had slides of their own. The second sibling's tag sits just above its heading, inside the span the first sibling's cut ended at, so the second section was shown on the parent slide as well as on its own. Each sibling with a slide of its own is now cut out, and untagged content between them stays on the parent slide.
+
 ## [0.7.1] - 2026-12-12
 
 A patch release: the 0.6.9 warning is back. `^0.7.0` still matches.
