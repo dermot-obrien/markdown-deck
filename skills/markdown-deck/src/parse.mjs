@@ -187,7 +187,12 @@ export function collectSlides(md, { onWarn = () => {} } = {}) {
       if (!sub || sub.start >= stop) continue;
       const after = hs.find((x) => x.start > sub.start && x.level <= sub.level);
       body += md.slice(from, t);
-      from = Math.min(after ? after.start : stop, stop);
+      // The sub-section ends at the next heading of its level, or at that heading's own tag
+      // when one sits just above it, so a sibling with a slide of its own is cut out too.
+      let end = Math.min(after ? after.start : stop, stop);
+      const lead = after && owned.find((i) => i > sub.start && i < after.start && hs.find((x) => x.start >= i) === after);
+      if (lead !== undefined && lead !== false && lead < end) end = lead;
+      from = end;
     }
     body += md.slice(from, stop);
     slides.push({
